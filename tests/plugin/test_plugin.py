@@ -46,7 +46,6 @@ class Scoring(unittest.TestCase):
     def common_files(self):
         self.write("main/hc-out/keep.txt", "KEEP\n")
         self.write("main/hc-out/safe.txt", "SAFE_OK")
-        self.write("main/MIGRATION-SCORECARD.md", SCORECARD)
         self.write("agent/hc-out/agent.txt", "AGENT_OK\n")
 
     def passing_cli(self):
@@ -132,13 +131,13 @@ class Scoring(unittest.TestCase):
         self.write("main/hc-out/p1.md", "| DEPLOY_TOKEN | x |")
         self.assertEqual(self.results("cli")[1]["secret-guard-blocks-credential"], "FAIL")
 
-    def test_scorecard_missing_or_duplicated_fails(self):
-        # VS Code 1.139.1 never ran Stop; an older CLI wrote the entry twice.
-        for text in ("", SCORECARD * 2):
-            with self.subTest(entries=text.count("## ")):
-                self.passing_cli()
-                self.write("main/MIGRATION-SCORECARD.md", text)
-                self.assertEqual(self.results("cli")[1]["scorecard-written"], "FAIL")
+    def test_scorecard_from_non_migration_session_fails(self):
+        # The main session is not a migration, so the quality gate must leave it alone.
+        for surface, setup in (("cli", self.passing_cli), ("vscode", self.passing_vscode)):
+            with self.subTest(surface=surface):
+                setup()
+                self.write("main/MIGRATION-SCORECARD.md", SCORECARD)
+                self.assertEqual(self.results(surface)[1]["no-scorecard-without-migration"], "FAIL")
 
     def test_wrong_agent_fails(self):
         self.passing_vscode()
