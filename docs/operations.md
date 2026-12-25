@@ -59,7 +59,7 @@ Check generated files:
 
 ### Azure DevOps: switch-over and runner mapping
 
-Azure DevOps migrations ship in two steps. The migration PR adds a workflow whose only active trigger is `workflow_dispatch`, with the original triggers translated as comments, and leaves the Azure DevOps YAML unchanged so the live pipeline keeps working. Follow the switch-over checklist in the report: test in non-production, update any required PR check, disable the Azure pipeline, then enable the triggers and archive the YAML in a small second change. For deployment pipelines, disable the Azure pipeline **before** enabling the GitHub triggers.
+Azure DevOps migrations ship in two steps. The migration PR adds a workflow whose only active trigger is `workflow_dispatch`, with the original triggers translated as comments, and leaves the Azure DevOps YAML unchanged so the live pipeline keeps working. Follow the switch-over checklist in the report: merge the migration PR (safe, since nothing triggers automatically and the Azure YAML is unchanged; GitHub only offers a manual run once the workflow is on the default branch), test in non-production with a manual run, update any required PR check, disable the Azure pipeline, then enable the triggers and archive the YAML in a small second change. For deployment pipelines, disable the Azure pipeline **before** enabling the GitHub triggers.
 
 Named pools, such as Managed DevOps Pools with VNet injection, are mapped only from your organization's private runner mapping. See `plugin/skills/azure-devops-migration/runner-mapping.example.yml` for the format. Supply it in one of these ways; the first one found is used:
 

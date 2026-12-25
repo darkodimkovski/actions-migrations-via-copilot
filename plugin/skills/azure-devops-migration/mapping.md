@@ -164,8 +164,11 @@ name: CI/CD
 on:
   workflow_dispatch:
   # Switch-over: no `trigger:` in the Azure YAML means an implicit CI trigger
-  # on every branch. Enable only after the Azure pipeline is disabled.
+  # on every branch (branches only, not tags). Enable only after the Azure
+  # pipeline is disabled.
   # push:
+  #   branches:
+  #     - '**'
 
 jobs:
   build:
@@ -431,11 +434,11 @@ on:
 
 | Azure DevOps | Commented GitHub equivalent | Notes |
 | --- | --- | --- |
-| No `trigger:` key | `push:` (all branches) | Azure runs an **implicit CI trigger on every branch** when `trigger:` is absent. |
+| No `trigger:` key | `push: branches: ['**']` | Azure runs an **implicit CI trigger on every branch** when `trigger:` is absent. Never write a bare `push:`: in GitHub it also fires on tag pushes, which Azure's implicit trigger does not. |
 | `trigger: none` | none | Write `# Switch-over: no CI trigger (trigger: none).` |
 | `trigger:` list or `branches: include/exclude` | `push: branches:` / `branches-ignore:` | Includes only → `branches:`. Excludes only → `branches-ignore:`. Both → `branches:` with the excludes as `'!pattern'` entries after the includes (GitHub rejects `branches` and `branches-ignore` on the same event). GitHub's `*` does not match `/`; use `**` where the Azure pattern should cover nested branch names. |
-| `paths: include/exclude` | `paths:` / `paths-ignore:` | Same rules as branches. Azure path filters match a folder and everything below it, so `docs` or `docs/*` becomes `docs/**`. |
-| `tags: include/exclude` | `push: tags:` | |
+| `paths: include/exclude` | `paths:` / `paths-ignore:` | Same rules as branches. If the Azure trigger has path filters but no branch or tag filters, also write `branches: ['**']`; GitHub does not apply path filters to tag pushes, so without it tag pushes would trigger the workflow. Azure path filters match a folder and everything below it, so `docs` or `docs/*` becomes `docs/**`. |
+| `tags: include/exclude` | `push: tags:` | If the Azure trigger lists only tags, write only `tags:`. If it lists branches and tags, write both. |
 | `batch: true` | none | No equivalent. Note it in the report; do not add `concurrency:` unless the source has it. |
 | No `pr:` key | Depends on where the code lived | GitHub-hosted repo: implicit PR trigger on every branch → `pull_request:`. Azure Repos: `pr:` is ignored; PR validation comes from **branch policies**. |
 | `pr: none` | none | |
@@ -474,7 +477,10 @@ change an environment (for example `AzureWebApp@1`, `Kubernetes@1`, or
 
 ### Switch-over checklist (for the report, in this order)
 
-1. **Test in non-production.** Run the workflow manually (Actions → Run
+1. **Test in non-production.** Merge the migration pull request first: GitHub
+   offers a manual run only once the workflow file is on the default branch.
+   Merging is safe, because the workflow has no active triggers and the Azure
+   DevOps YAML is unchanged. Then run the workflow manually (Actions → Run
    workflow). A manual run of a deployment workflow really deploys, so point it
    at a non-production environment. A manual run proves steps, secrets and the
    runner; it does **not** prove that the push, PR or schedule triggers work.
@@ -598,7 +604,8 @@ jobs:
 
 Do **not** add `runner-decision-required` to `.github/actionlint.yaml`. The
 actionlint `unknown label` finding for it is expected; paste it in the report
-and do not change the label to make actionlint or the quality gate pass.
+and do not change the label to make actionlint pass. The migration quality gate
+ignores this one finding.
 
 **Report notes for mapped jobs.** List the source image (`source_images`) next to
 the GitHub runner (`description`). Say that preinstalled tools and versions may

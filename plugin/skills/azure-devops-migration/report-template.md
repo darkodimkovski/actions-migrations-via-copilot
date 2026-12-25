@@ -127,7 +127,10 @@ mapping supplied. These jobs cannot run until a runner is chosen. The actionlint
 Do these in order. The Azure DevOps pipeline keeps running from its unchanged
 YAML until step 3.
 
-1. [ ] **Test in non-production.** Run the workflow manually (Actions → Run
+1. [ ] **Test in non-production.** Merge this migration pull request first:
+   GitHub offers a manual run only once the workflow file is on the default
+   branch. Merging is safe, because the workflow has no active triggers and the
+   Azure DevOps YAML is unchanged. Then run the workflow manually (Actions → Run
    workflow). [For deployment workflows:] **A manual run really deploys**; point
    it at a non-production environment. A manual run does **not** prove that the
    push, PR or schedule triggers work; check those on the first real runs after
@@ -179,7 +182,7 @@ YAML until step 3.
 
 1. **Configure secrets and variables** in GitHub repository settings
 2. **Resolve any runner decisions** listed above
-3. **Follow the switch-over checklist**, starting with a manual run in non-production
+3. **Follow the switch-over checklist**: merge this pull request, then start with a manual run in non-production
 4. **Monitor execution** for any runtime issues
 5. **Update team documentation** with new workflow information
 6. **Train team members** on GitHub Actions workflow process
