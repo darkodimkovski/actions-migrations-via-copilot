@@ -55,6 +55,7 @@ Every migration must produce the following deliverables:
 - **DELETE** files from original locations (not copy)
 - Preserve original files for reference only
 - Ensure no CI/CD conflicts remain
+- **Azure DevOps exception — two-step switch-over:** leave the Azure DevOps YAML and templates in place, unchanged; the only active trigger is `workflow_dispatch`, with the original triggers translated as comments; the team archives the YAML in a later switch-over change, following the checklist in the report. See `knowledge/actions-mapping/azure-devops.md`.
 
 ### 8. Migration Documentation
 
@@ -88,7 +89,7 @@ Files must be **MOVED** (not copied) to the archive. Files must be **REMOVED** f
 - CircleCI: `.circleci/config.yml` → `.github/ci-archive/circleci-config.yml` (DELETE original directory)
 - GitLab CI: `.gitlab-ci.yml` → `.github/ci-archive/.gitlab-ci.yml` (DELETE original)
 - Travis CI: `.travis.yml` → `.github/ci-archive/.travis.yml` (DELETE original)
-- Azure Pipelines: `azure-pipelines.yml` → `.github/ci-archive/azure-pipelines.yml` (DELETE original)
+- Azure Pipelines: **not moved during migration** (two-step switch-over). `azure-pipelines.yml` → `.github/ci-archive/azure-pipelines.yml` only in the later switch-over change
 
 #### Step 3: Verify Cleanup
 
@@ -242,8 +243,8 @@ Before ending any migration conversation, verify ALL items are complete:
 3. [ ] **Validation Execution**: Ran actionlint validation with real output
 4. [ ] **Security Review**: Implemented proper GitHub secrets and variables management
 5. [ ] **Performance Optimization**: Added caching and parallelization improvements
-6. [ ] **File Archival**: MOVED original CI/CD files to `.github/ci-archive/`
-7. [ ] **Original File Cleanup**: VERIFIED no CI/CD files remain in original locations
+6. [ ] **File Archival**: MOVED original CI/CD files to `.github/ci-archive/` (Azure DevOps: left in place unchanged, triggers commented, switch-over checklist in the report)
+7. [ ] **Original File Cleanup**: VERIFIED no CI/CD files remain in original locations (Azure DevOps: VERIFIED the Azure DevOps YAML is unchanged)
 8. [ ] **Archived Migration Report**: VERIFIED `.github/ci-archive/MIGRATION-README.md` EXISTS AND IS COMPLETE
 9. [ ] **Migration Pull Request**: CREATED PULL REQUEST WITH COMPLETE MIGRATION REPORT AS PR BODY
 10. [ ] **Validation Results**: INCLUDED ACTUAL VALIDATION OUTPUT IN PR BODY

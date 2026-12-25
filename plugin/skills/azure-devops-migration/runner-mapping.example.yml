@@ -1,0 +1,55 @@
+# Azure DevOps pool -> GitHub Actions runner mapping (EXAMPLE).
+#
+# Every name in this file is invented. Copy it, rename it to
+# `runner-mapping.yml`, and replace the values with your organization's real
+# pools and runners. Keep the real file somewhere private -- never in a public
+# repository. See "Runner mapping" in the Azure DevOps mapping guide for where
+# the migrator looks for it.
+#
+# The migrator maps a job only when ALL of these are true:
+#   - its pool name matches an entry below (case-insensitive),
+#   - that entry has `vnet_injection: true`,
+#   - the job's operating system is known (from an `ImageOverride` demand
+#     listed under `images`, or from `default_os` when the job has no demand),
+#   - `runs_on` has an entry for that operating system.
+# Anything else is flagged in the migration report as needing a decision.
+# The migrator never invents a runner group or label.
+
+version: 1
+
+pools:
+  # A Managed DevOps Pool with VNet injection, mapped to a VNet-connected
+  # GitHub-hosted runner group.
+  - name: Contoso-MDP-Main
+    type: managed-devops-pool
+    vnet_injection: true
+    # ImageOverride demand value (case-insensitive) -> operating system.
+    # Values are the image aliases configured on the pool.
+    images:
+      linux: linux
+      ubuntu-24.04: linux
+      windows: windows
+    # Optional. OS for jobs with no ImageOverride demand (the pool's default
+    # image, which Azure DevOps does not show). Set it only after confirming it,
+    # for example from the "Image:" line in job logs. If it is missing or
+    # `unknown`, such jobs are flagged. The report says when it was used.
+    default_os: unknown
+    # The source image, so the report can warn about tool differences.
+    source_images:
+      linux: Ubuntu 24.04
+      windows: Windows Server 2025
+    runs_on:
+      linux:
+        group: contoso-vnet-runners
+        labels: [contoso-linux-x64]
+        description: GitHub-hosted larger runner, Ubuntu latest, 2-core, VNet-connected
+      windows:
+        group: contoso-vnet-runners
+        labels: [contoso-windows-x64]
+        description: GitHub-hosted larger runner, Windows latest, 4-core, VNet-connected
+
+  # Known pool whose VNet set-up has not been confirmed: listed so the report
+  # can say why it is flagged, but deliberately left without `runs_on`.
+  - name: Contoso-MDP-Sandbox
+    type: managed-devops-pool
+    vnet_injection: unknown

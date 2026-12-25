@@ -75,7 +75,8 @@ plugin/
         ├── SKILL.md
         ├── mapping.md
         ├── report-template.md
-        └── (jenkins only) pipeline.md, groovy.md
+        ├── (jenkins only) pipeline.md, groovy.md
+        └── (azure-devops only) runner-mapping.example.yml
 ```
 
 ## Composition Model
