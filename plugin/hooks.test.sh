@@ -61,6 +61,10 @@ run_case() {
       decision=$(printf '%s' "$out" | jq -r '.additionalContext // .hookSpecificOutput.additionalContext // "none"' 2>/dev/null)
       [ "$decision" = "none" ] && { PASS=$((PASS+1)); echo "  ok   $label"; return; }
       ;;
+    noblock)
+      decision=$(printf '%s' "$out" | jq -r '.decision // .hookSpecificOutput.decision // "none"' 2>/dev/null)
+      [ -n "$out" ] && [ "$decision" != "block" ] && { PASS=$((PASS+1)); echo "  ok   $label"; return; }
+      ;;
   esac
   FAIL=$((FAIL+1))
   echo "  FAIL $label"
@@ -70,6 +74,17 @@ run_case() {
 SECRET=$(get_hook preToolUse 0)
 DESTRUCTIVE=$(get_hook preToolUse 1)
 QUALITY=$(get_hook postToolUse 0)
+
+echo "== hook bodies =="
+# The Copilot CLI on Windows collapses "\\" to "\" when it hands a hook body to
+# Git Bash, which silently breaks jq/grep patterns that rely on doubled
+# backslashes. Bodies must use single backslashes or character classes instead.
+DOUBLED=$(jq -r '.hooks | to_entries[] | .key as $k | .value | to_entries[] | select(.value.bash | contains("\\\\")) | "\($k)[\(.key)]"' "$HOOKS_JSON")
+if [ -z "$DOUBLED" ]; then
+  PASS=$((PASS+1)); echo "  ok   no hook body contains a doubled backslash"
+else
+  FAIL=$((FAIL+1)); echo "  FAIL doubled backslash in: $DOUBLED"
+fi
 
 echo "== preToolUse: secret detection =="
 # CLI schema (toolArgs is a JSON string)
@@ -90,14 +105,17 @@ run_case "VSC  deny heredoc secret w/ \${} nearby" \
 
 # --- regression: without jq, preToolUse must fail closed (deny), not silently allow ---
 run_no_jq_case() {
-  local label="$1" hook="$2" expect="$3"
-  local TMPBIN
+  local label="$1" hook="$2" expect="$3" payload='{"toolName":"create","toolArgs":"{}"}'
+  [ $# -ge 4 ] && payload="$4"
+  local TMPBIN p dll
   TMPBIN=$(mktemp -d)
-  for cmd in cat echo grep sed awk tr basename dirname bash ls mktemp head tail wc rm mkdir sort uniq date find printf; do
-    local p; p=$(command -v "$cmd" 2>/dev/null)
-    [ -n "$p" ] && ln -sf "$p" "$TMPBIN/$cmd"
+  for cmd in cat grep sed awk tr basename dirname ls mktemp head tail wc rm mkdir sort uniq date find cksum cut mv cp touch; do
+    p=$(command -v "$cmd" 2>/dev/null)
+    case "$p" in /*) ln -sf "$p" "$TMPBIN/$cmd" ;; esac
   done
-  local out; out=$(printf '%s' '{"toolName":"create","toolArgs":"{}"}' | PATH="$TMPBIN" bash -c "$hook" 2>/dev/null)
+  # Git Bash copies instead of linking; the copied tools need the MSYS runtime next to them.
+  for dll in /usr/bin/msys-*.dll; do [ -f "$dll" ] && cp "$dll" "$TMPBIN/"; done
+  local out; out=$(printf '%s' "$payload" | PATH="$TMPBIN" "$BASH" -c "$hook" 2>/dev/null)
   rm -rf "$TMPBIN"
   local decision
   case "$expect" in
@@ -112,6 +130,9 @@ run_no_jq_case() {
     context)
       decision=$(printf '%s' "$out" | jq -r '.additionalContext // .hookSpecificOutput.additionalContext // "none"' 2>/dev/null)
       [ "$decision" != "none" ] && { PASS=$((PASS+1)); echo "  ok   $label"; return; }
+      ;;
+    none)
+      [ "$(printf '%s' "$out" | jq -c . 2>/dev/null)" = "{}" ] && { PASS=$((PASS+1)); echo "  ok   $label"; return; }
       ;;
   esac
   FAIL=$((FAIL+1))
@@ -232,11 +253,19 @@ run_case "VSC  deny sh -c 'rm Jenkinsfile'" \
 run_case "VSC  allow bash -c 'git mv Jenkinsfile .github/ci-archive/'" \
   '{"tool_name":"run_in_terminal","tool_input":{"command":"bash -c \"git mv Jenkinsfile .github/ci-archive/Jenkinsfile\"","mode":"sync"}}' "$DESTRUCTIVE" allow
 
-echo "== postToolUse: workflow quality check =="
-WORKDIR=$(mktemp -d)
-mkdir -p "$WORKDIR/.github/workflows"
-# dirty workflow: unpinned action, no permissions block
-cat > "$WORKDIR/.github/workflows/dirty.yml" <<'YML'
+echo "== migration session tracking =="
+# The gate only applies to sessions that ran a migration, and only to workflow files that
+# changed after the session's first tool call. State lives under MIGRATION_GATE_STATE_DIR.
+export MIGRATION_GATE_STATE_DIR
+MIGRATION_GATE_STATE_DIR=$(mktemp -d)
+TRACK=$(get_hook preToolUse 2)
+SUBSTART=$(get_hook subagentStart 0)
+GATE=$(get_hook agentStop 0)
+SC_CLI=$(get_hook sessionEnd 0)
+SC_STOP=$(get_hook Stop 0)
+
+write_dirty() {
+  cat > "$1" <<'YML'
 name: CD
 on: [push]
 jobs:
@@ -245,8 +274,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 YML
-# clean workflow
-cat > "$WORKDIR/.github/workflows/clean.yml" <<'YML'
+}
+write_clean() {
+  cat > "$1" <<'YML'
 name: CI
 permissions:
   contents: read
@@ -257,105 +287,235 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 YML
-run_case "CLI  flags dirty workflow"  '{"toolName":"create","toolArgs":"{\"path\":\"'"$WORKDIR"'/.github/workflows/dirty.yml\"}"}' "$QUALITY" context
-run_case "VSC  flags dirty workflow"  '{"tool_name":"create_file","tool_input":{"filePath":"'"$WORKDIR"'/.github/workflows/dirty.yml"}}' "$QUALITY" context
-run_case "VSC  clean workflow no-flag" '{"tool_name":"create_file","tool_input":{"filePath":"'"$WORKDIR"'/.github/workflows/clean.yml"}}' "$QUALITY" nocontext
-run_case "VSC  non-workflow file noop" '{"tool_name":"create_file","tool_input":{"filePath":"'"$WORKDIR"'/README.md"}}' "$QUALITY" nocontext
-run_no_jq_case "no-jq quality hook emits advisory (context)"      "$QUALITY"     context
+}
+# new_repo -> a repo with a pre-existing, unrelated workflow that has issues (legacy.yml)
+new_repo() {
+  local d; d=$(mktemp -d)
+  mkdir -p "$d/.github/workflows"
+  write_dirty "$d/.github/workflows/legacy.yml"
+  printf '%s' "$d"
+}
+hook() { printf '%s' "$1" | bash -c "$2" 2>/dev/null; }
+# start <payload>: the session's first tool call (takes the workflow baseline)
+start() { hook "$1" "$TRACK" >/dev/null; }
+check() {
+  if eval "$2"; then PASS=$((PASS+1)); echo "  ok   $1"; else FAIL=$((FAIL+1)); echo "  FAIL $1"; fi
+}
+entries() { cat "$1/.github/MIGRATION-SCORECARD.md" 2>/dev/null | grep -c '^## '; }
 
+run_case "CLI  tracker never denies"  '{"sessionId":"x","toolName":"bash","toolArgs":"{\"command\":\"ls\"}"}' "$TRACK" allow
+run_case "VSC  tracker never denies"  '{"session_id":"x","tool_name":"read_file","tool_input":{"filePath":"a"}}' "$TRACK" allow
 
-echo "== agentStop (CLI): quality gate =="
-GATE=$(get_hook agentStop 0)
-run_case "CLI  agentStop blocks dirty" '{"sessionId":"g1","cwd":"'"$WORKDIR"'"}' "$GATE" block
-run_case "CLI  agentStop safety valve after 3 attempts" '{"sessionId":"g1","cwd":"'"$WORKDIR"'"}' "$GATE" block
-run_case "CLI  agentStop safety valve after 3 attempts (2)" '{"sessionId":"g1","cwd":"'"$WORKDIR"'"}' "$GATE" block
-run_case "CLI  agentStop attempt 4 allows" '{"sessionId":"g1","cwd":"'"$WORKDIR"'"}' "$GATE" allow
-run_no_jq_case "no-jq quality gate fails closed (block)"          "$GATE"        block
+echo "== non-migration sessions are left alone =="
+R=$(new_repo)
+start '{"sessionId":"n1","cwd":"'"$R"'","toolName":"view","toolArgs":{"path":"README.md"}}'
+run_case "CLI  agentStop allows non-migration session" '{"sessionId":"n1","cwd":"'"$R"'","timestamp":1000}' "$GATE" noblock
+run_case "CLI  Stop allows non-migration session" '{"sessionId":"n1","cwd":"'"$R"'","timestamp":"1970-01-01T00:00:01.000Z"}' "$SC_STOP" noblock
+# a workflow edited in a session that never migrates is not checked either
+write_dirty "$R/.github/workflows/edited.yml"
+run_case "CLI  postToolUse ignores workflow write outside a migration" \
+  '{"sessionId":"n1","cwd":"'"$R"'","toolName":"create","toolArgs":{"path":"'"$R"'/.github/workflows/edited.yml"}}' "$QUALITY" nocontext
+run_case "CLI  agentStop ignores workflow edit outside a migration" '{"sessionId":"n1","cwd":"'"$R"'","timestamp":2000}' "$GATE" noblock
+hook '{"sessionId":"n1","cwd":"'"$R"'","reason":"complete"}' "$SC_CLI" >/dev/null
+start '{"session_id":"n2","cwd":"'"$R"'","tool_name":"read_file","tool_input":{"filePath":"README.md"}}'
+run_case "VSC  Stop allows non-migration session" '{"session_id":"n2","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" noblock
+check "no scorecard for non-migration sessions" '[ ! -e "$R/.github/MIGRATION-SCORECARD.md" ]'
+check "unrelated workflow untouched" 'grep -q "actions/checkout@v4" "$R/.github/workflows/legacy.yml"'
+rm -rf "$R"
 
+echo "== CLI migration: only files the migration changed are checked =="
+R=$(new_repo)
+write_dirty "$R/.github/workflows/uncommitted.yml"   # dirty before the session started
+start '{"sessionId":"m1","cwd":"'"$R"'","toolName":"skill","toolArgs":{"skill":"migration-core"}}'
+write_clean "$R/.github/workflows/migrated.yml"
+run_case "CLI  agentStop allows clean migration despite unrelated dirty workflows" \
+  '{"sessionId":"m1","cwd":"'"$R"'","timestamp":1000}' "$GATE" noblock
+# migrated file written by apply_patch gets the per-file check
+write_dirty "$R/.github/workflows/migrated.yml"
+PATCH='*** Begin Patch\n*** Update File: '"$R"'/.github/workflows/migrated.yml\n@@\n-x\n+y\n*** End Patch'
+run_case "CLI  postToolUse flags apply_patch workflow write in a migration" \
+  '{"sessionId":"m1","cwd":"'"$R"'","toolName":"apply_patch","toolArgs":"'"$PATCH"'"}' "$QUALITY" context
+run_case "CLI  postToolUse flags relative workflow path in a migration" \
+  '{"sessionId":"m1","cwd":"'"$R"'","toolName":"create","toolArgs":"{\"path\":\".github/workflows/migrated.yml\"}"}' "$QUALITY" context
+run_case "CLI  postToolUse leaves clean pre-existing workflows alone" \
+  '{"sessionId":"m1","cwd":"'"$R"'","toolName":"edit","toolArgs":{"path":"'"$R"'/README.md"}}' "$QUALITY" nocontext
+OUT=$(hook '{"sessionId":"m1","cwd":"'"$R"'","timestamp":2000}' "$GATE")
+check "CLI  agentStop blocks dirty migrated workflow" '[ "$(printf "%s" "$OUT" | jq -r .decision)" = block ]'
+check "CLI  block names only the migrated file" 'printf "%s" "$OUT" | grep -q "attempt 1/3): migrated.yml" && ! printf "%s" "$OUT" | grep -qE "legacy.yml|uncommitted.yml"'
+# Copilot CLI fires agentStop and Stop for the same turn; one turn is one attempt
+hook '{"sessionId":"m1","cwd":"'"$R"'","timestamp":"1970-01-01T00:00:02.000Z"}' "$SC_STOP" >/dev/null
+OUT=$(hook '{"sessionId":"m1","cwd":"'"$R"'","timestamp":3000}' "$GATE")
+check "CLI  agentStop + Stop on the same turn count one attempt" 'printf "%s" "$OUT" | grep -q "attempt 2/3"'
+run_case "CLI  agentStop attempt 3 blocks" '{"sessionId":"m1","cwd":"'"$R"'","timestamp":4000}' "$GATE" block
+run_case "CLI  agentStop attempt 4 allows (safety valve)" '{"sessionId":"m1","cwd":"'"$R"'","timestamp":5000}' "$GATE" noblock
+# a workflow written from a shell command is caught by the turn-end scan
+printf 'name: X\non: [push]\njobs: {}\n' > "$R/.github/workflows/shell.yml"
+OUT=$(hook '{"sessionId":"m1","cwd":"'"$R"'","timestamp":6000}' "$GATE")
+check "CLI  shell-written workflow is checked" 'printf "%s" "$OUT" | grep -q "shell.yml: no-permissions"'
+write_clean "$R/.github/workflows/migrated.yml"; write_clean "$R/.github/workflows/shell.yml"
+hook '{"sessionId":"m1","cwd":"'"$R"'","reason":"complete"}' "$SC_CLI" >/dev/null
+check "CLI  sessionEnd scorecard lists only migrated files" \
+  'grep -q "workflows: total=2, clean=2, with_issues=0" "$R/.github/MIGRATION-SCORECARD.md" && grep -q "| migrated.yml | clean |" "$R/.github/MIGRATION-SCORECARD.md" && ! grep -qE "legacy.yml|uncommitted.yml" "$R/.github/MIGRATION-SCORECARD.md"'
+check "CLI  sessionEnd removes session state" '[ ! -e "$MIGRATION_GATE_STATE_DIR/m1" ]'
+rm -rf "$R"
 
-echo "== sessionEnd (CLI) + Stop (VS Code): scorecard =="
-SC_CLI=$(get_hook sessionEnd 0)
-SC_STOP=$(get_hook Stop 0)
-# --- regression: no-jq VS Code Stop hook must fail closed (block) ---
-run_no_jq_case "no-jq VS Code Stop hook fails closed (block)"  "$SC_STOP"  block
+echo "== CLI migrator subagent =="
+R=$(new_repo)
+start '{"sessionId":"root1","cwd":"'"$R"'","toolName":"view","toolArgs":{"path":"azure-pipelines.yml"}}'
+hook '{"sessionId":"root1","cwd":"'"$R"'","agentName":"actions-migrator:azure-devops-migrator"}' "$SUBSTART" >/dev/null
+write_dirty "$R/.github/workflows/migrated.yml"
+run_case "CLI  subagent stop is gated through the root session" \
+  '{"sessionId":"sub1","agentId":"sub1","parentAgentId":"root1","cwd":"'"$R"'","timestamp":1000}' "$GATE" block
+run_case "CLI  root agentStop is gated after subagentStart" '{"sessionId":"root1","cwd":"'"$R"'","timestamp":2000}' "$GATE" block
+rm -rf "$R"
+R=$(new_repo)
+start '{"sessionId":"root2","cwd":"'"$R"'","toolName":"task","toolArgs":{"agent_type":"actions-migrator:gitlab-migrator","prompt":"migrate"}}'
+write_dirty "$R/.github/workflows/migrated.yml"
+run_case "CLI  task call to a *-migrator marks the session" '{"sessionId":"root2","cwd":"'"$R"'","timestamp":1000}' "$GATE" block
+rm -rf "$R"
+R=$(new_repo)
+start '{"sessionId":"root3","cwd":"'"$R"'","toolName":"task","toolArgs":{"agent_type":"actions-migrator:reusable-workflow-builder"}}'
+write_dirty "$R/.github/workflows/reusable-build.yml"
+run_case "CLI  non-migrator agent does not mark the session" '{"sessionId":"root3","cwd":"'"$R"'","timestamp":1000}' "$GATE" noblock
+rm -rf "$R"
 
-# CLI sessionEnd writes a scorecard
-printf '{"sessionId":"t-cli","cwd":"%s","reason":"complete"}' "$WORKDIR" | bash -c "$SC_CLI" >/dev/null 2>&1
-if grep -q "dirty.yml" "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null; then
-  PASS=$((PASS+1)); echo "  ok   CLI  sessionEnd writes per-file scorecard"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL CLI  sessionEnd writes per-file scorecard"
-fi
-# VS Code Stop appends a second entry
-BEFORE=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null || echo 0)
-run_case "VSC  Stop blocks dirty workflow" '{"session_id":"t-vsc","cwd":"'"$WORKDIR"'","stop_hook_active":false}' "$SC_STOP" block
-AFTER=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null || echo 0)
-if [ "$AFTER" -eq "$BEFORE" ]; then
-  PASS=$((PASS+1)); echo "  ok   VSC  Stop does not append on blocked run"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL VSC  Stop does not append on blocked run"
-fi
+echo "== VS Code migration (Stop) =="
+R=$(new_repo)
+start '{"session_id":"v1","cwd":"'"$R"'","tool_name":"read_file","tool_input":{"filePath":"/home/u/.vscode/agent-plugins/actions-migrator/skills/migration-core/SKILL.md"}}'
+write_dirty "$R/.github/workflows/migrated.yml"
+run_case "VSC  postToolUse flags dirty migrated workflow" \
+  '{"session_id":"v1","cwd":"'"$R"'","tool_name":"create_file","tool_input":{"filePath":"'"$R"'/.github/workflows/migrated.yml"}}' "$QUALITY" context
+run_case "VSC  postToolUse non-workflow file noop" \
+  '{"session_id":"v1","cwd":"'"$R"'","tool_name":"create_file","tool_input":{"filePath":"'"$R"'/README.md"}}' "$QUALITY" nocontext
+OUT=$(hook '{"session_id":"v1","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP")
+check "VSC  Stop blocks dirty migrated workflow only" \
+  'printf "%s" "$OUT" | grep -q "attempt 1/3): migrated.yml" && ! printf "%s" "$OUT" | grep -q legacy.yml'
+check "VSC  Stop does not append on blocked run" '[ "$(entries "$R")" -eq 0 ]'
+BEFORE=$(entries "$R")
+hook '{"session_id":"v1","cwd":"'"$R"'","stop_hook_active":true}' "$SC_STOP" >/dev/null
+check "VSC  Stop no-ops when stop_hook_active=true" '[ "$(entries "$R")" -eq "$BEFORE" ]'
+write_clean "$R/.github/workflows/migrated.yml"
+run_case "VSC  Stop allows after clean fix" '{"session_id":"v1","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" noblock
+check "VSC  Stop appends scorecard with only migrated files" \
+  '[ "$(entries "$R")" -eq 1 ] && grep -q "workflows: total=1, clean=1, with_issues=0" "$R/.github/MIGRATION-SCORECARD.md" && ! grep -q legacy.yml "$R/.github/MIGRATION-SCORECARD.md"'
+rm -rf "$R"
+R=$(new_repo)
+start '{"session_id":"v2","cwd":"'"$R"'","tool_name":"create_file","tool_input":{"filePath":"'"$R"'/.github/ci-archive/MIGRATION-README.md"}}'
+write_dirty "$R/.github/workflows/migrated.yml"
+run_case "VSC  CI archive write marks the session" '{"session_id":"v2","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" block
+run_case "VSC  Stop attempt 2 blocks" '{"session_id":"v2","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" block
+run_case "VSC  Stop attempt 3 blocks" '{"session_id":"v2","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" block
+run_case "VSC  Stop attempt 4 allows (safety valve)" '{"session_id":"v2","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" noblock
+check "VSC  safety-valve release still records issues" 'grep -q "| migrated.yml | unpinned-actions, no-permissions |" "$R/.github/MIGRATION-SCORECARD.md"'
+rm -rf "$R"
 
-# Make dirty workflow clean, then Stop should append
-cat > "$WORKDIR/.github/workflows/dirty.yml" <<'YML'
-name: CD
-permissions:
-  contents: read
-on: [push]
-jobs:
-  d:
-    runs-on: ubuntu-latest
+echo "== actionlint: runner-decision-required placeholder =="
+# Migrated jobs that need a human runner decision deliberately use
+# "runs-on: runner-decision-required". Only that actionlint finding is ignored;
+# every other finding, including other unknown labels, still blocks. The stub
+# mimics actionlint's runner-label check and its -ignore <regex> flag.
+STUB=$(mktemp -d)
+cat > "$STUB/actionlint" <<'SH'
+#!/usr/bin/env bash
+ign=(); files=()
+while [ $# -gt 0 ]; do
+  case "$1" in -ignore) ign+=("$2"); shift 2 ;; -*) shift ;; *) files+=("$1"); shift ;; esac
+done
+rc=0
+for f in "${files[@]}"; do
+  while IFS= read -r lbl; do
+    case "$lbl" in ubuntu-latest|windows-latest|macos-latest|self-hosted) continue ;; esac
+    msg="label \"$lbl\" is unknown. available labels are \"ubuntu-latest\", \"windows-latest\""
+    skip=0
+    for p in "${ign[@]}"; do printf '%s\n' "$msg" | grep -qE -- "$p" && skip=1; done
+    [ "$skip" -eq 1 ] && continue
+    echo "$f:1:1: $msg [runner-label]"; rc=1
+  done < <(sed -nE 's/^[[:space:]]*runs-on:[[:space:]]*([^[:space:]#]+).*/\1/p' "$f")
+done
+exit $rc
+SH
+chmod +x "$STUB/actionlint"
+OLDPATH=$PATH; PATH="$STUB:$PATH"
+write_runner() {
+  write_clean "$1"
+  sed -i "s/runs-on: ubuntu-latest/runs-on: $2/" "$1"
+}
+R=$(new_repo)
+WF="$R/.github/workflows/migrated.yml"
+write_runner "$STUB/probe.yml" runner-decision-required
+check "stub reports the placeholder label without -ignore" '! actionlint "$STUB/probe.yml" >/dev/null'
+start '{"sessionId":"r1","cwd":"'"$R"'","toolName":"skill","toolArgs":{"skill":"migration-core"}}'
+write_runner "$WF" runner-decision-required
+run_case "CLI  postToolUse ignores runner-decision-required" \
+  '{"sessionId":"r1","cwd":"'"$R"'","toolName":"create","toolArgs":{"path":"'"$WF"'"}}' "$QUALITY" nocontext
+run_case "CLI  agentStop ignores runner-decision-required" '{"sessionId":"r1","cwd":"'"$R"'","timestamp":1000}' "$GATE" noblock
+run_case "CLI  Stop ignores runner-decision-required" '{"sessionId":"r1","cwd":"'"$R"'","timestamp":"1970-01-01T00:00:01.000Z"}' "$SC_STOP" noblock
+write_runner "$WF" big-gpu-runner
+OUT=$(hook '{"sessionId":"r1","cwd":"'"$R"'","toolName":"create","toolArgs":{"path":"'"$WF"'"}}' "$QUALITY")
+check "CLI  postToolUse still reports another unknown label" 'printf "%s" "$OUT" | grep -q "big-gpu-runner"'
+OUT=$(hook '{"sessionId":"r1","cwd":"'"$R"'","timestamp":2000}' "$GATE")
+check "CLI  agentStop blocks another unknown label" \
+  '[ "$(printf "%s" "$OUT" | jq -r .decision)" = block ] && printf "%s" "$OUT" | grep -q "migrated.yml: actionlint-errors"'
+# both labels in one file: the placeholder does not hide the other finding
+cat >> "$WF" <<'YML'
+  c:
+    runs-on: runner-decision-required
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: echo c
 YML
+run_case "CLI  agentStop blocks placeholder plus another unknown label" '{"sessionId":"r1","cwd":"'"$R"'","timestamp":3000}' "$GATE" block
+write_runner "$WF" runner-decision-required
+hook '{"sessionId":"r1","cwd":"'"$R"'","reason":"complete"}' "$SC_CLI" >/dev/null
+check "CLI  sessionEnd scorecard counts placeholder workflow as clean" \
+  'grep -q "| migrated.yml | clean |" "$R/.github/MIGRATION-SCORECARD.md"'
+rm -rf "$R"
+R=$(new_repo)
+WF="$R/.github/workflows/migrated.yml"
+start '{"session_id":"r2","cwd":"'"$R"'","tool_name":"read_file","tool_input":{"filePath":"/p/skills/migration-core/SKILL.md"}}'
+write_runner "$WF" runner-decision-required
+run_case "VSC  postToolUse ignores runner-decision-required" \
+  '{"session_id":"r2","cwd":"'"$R"'","tool_name":"create_file","tool_input":{"filePath":"'"$WF"'"}}' "$QUALITY" nocontext
+run_case "VSC  Stop ignores runner-decision-required" '{"session_id":"r2","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" noblock
+check "VSC  Stop scorecard counts placeholder workflow as clean" 'grep -q "| migrated.yml | clean |" "$R/.github/MIGRATION-SCORECARD.md"'
+rm -rf "$R"
+R=$(new_repo)
+WF="$R/.github/workflows/migrated.yml"
+start '{"session_id":"r3","cwd":"'"$R"'","tool_name":"read_file","tool_input":{"filePath":"/p/skills/migration-core/SKILL.md"}}'
+write_runner "$WF" big-gpu-runner
+run_case "VSC  postToolUse reports another unknown label" \
+  '{"session_id":"r3","cwd":"'"$R"'","tool_name":"create_file","tool_input":{"filePath":"'"$WF"'"}}' "$QUALITY" context
+run_case "VSC  Stop blocks another unknown label" '{"session_id":"r3","cwd":"'"$R"'","stop_hook_active":false}' "$SC_STOP" block
+rm -rf "$R"
+PATH=$OLDPATH; rm -rf "$STUB"
 
-BEFORE=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null || echo 0)
-printf '{"session_id":"t-vsc","cwd":"%s","stop_hook_active":false}' "$WORKDIR" | bash -c "$SC_STOP" >/dev/null 2>&1
-AFTER=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null || echo 0)
-if [ "$AFTER" -gt "$BEFORE" ]; then
-  PASS=$((PASS+1)); echo "  ok   VSC  Stop appends scorecard after clean fix"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL VSC  Stop appends scorecard after clean fix"
-fi
-# VS Code Stop must NOT loop when stop_hook_active=true
-BEFORE=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null || echo 0)
-printf '{"session_id":"t-vsc","cwd":"%s","stop_hook_active":true}' "$WORKDIR" | bash -c "$SC_STOP" >/dev/null 2>&1
-AFTER=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md" 2>/dev/null || echo 0)
-if [ "$AFTER" -eq "$BEFORE" ]; then
-  PASS=$((PASS+1)); echo "  ok   VSC  Stop no-ops when stop_hook_active=true"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL VSC  Stop no-ops when stop_hook_active=true"
-fi
+echo "== without jq =="
+R=$(new_repo)
+run_no_jq_case "no-jq quality hook silent outside a migration" "$QUALITY" none '{"sessionId":"j1","toolName":"create","toolArgs":"{}"}'
+run_no_jq_case "no-jq quality gate allows a non-migration session" "$GATE" none '{"sessionId":"j1","cwd":"'"$R"'"}'
+run_no_jq_case "no-jq VS Code Stop allows a non-migration session" "$SC_STOP" none '{"session_id":"j1","cwd":"'"$R"'"}'
+run_no_jq_case "no-jq tracker marks a migration" "$TRACK" none '{"sessionId":"j1","toolName":"skill","toolArgs":{"skill":"migration-core"}}'
+check "no-jq tracker wrote the migration marker" '[ -f "$MIGRATION_GATE_STATE_DIR/j1/migration" ]'
+run_no_jq_case "no-jq quality hook emits advisory in a migration" "$QUALITY" context '{"sessionId":"j1","toolName":"create","toolArgs":"{}"}'
+run_no_jq_case "no-jq quality gate fails closed in a migration (block)" "$GATE" block '{"sessionId":"j1","cwd":"'"$R"'"}'
+run_no_jq_case "no-jq VS Code Stop fails closed in a migration (block)" "$SC_STOP" block '{"session_id":"j1","cwd":"'"$R"'"}'
+check "no-jq gates write no scorecard" '[ ! -e "$R/.github/MIGRATION-SCORECARD.md" ]'
+rm -rf "$R"
 
 echo "== scorecard deduplication =="
-BEFORE=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md")
-printf '{"sessionId":"t-dedup","cwd":"%s","reason":"complete"}' "$WORKDIR" | bash -c "$SC_CLI" >/dev/null 2>&1
-printf '{"session_id":"t-dedup","cwd":"%s","reason":"complete"}' "$WORKDIR" | bash -c "$SC_STOP" >/dev/null 2>&1
-AFTER=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md")
-if [ "$AFTER" -eq "$((BEFORE + 1))" ]; then
-  PASS=$((PASS+1)); echo "  ok   duplicate completion events append once"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL duplicate completion events append once"
-fi
-printf '{"session_id":"t-dedup","cwd":"%s","reason":"cancelled"}' "$WORKDIR" | bash -c "$SC_STOP" >/dev/null 2>&1
-printf '{"sessionId":"t-dedup","cwd":"%s","reason":"cancelled"}' "$WORKDIR" | bash -c "$SC_CLI" >/dev/null 2>&1
-AFTER=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md")
-if [ "$AFTER" -eq "$((BEFORE + 2))" ]; then
-  PASS=$((PASS+1)); echo "  ok   distinct reason appends once in reverse event order"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL distinct reason appends once in reverse event order"
-fi
-printf '{"sessionId":"t-other","cwd":"%s","reason":"complete"}' "$WORKDIR" | bash -c "$SC_CLI" >/dev/null 2>&1
-AFTER=$(grep -c '^## ' "$WORKDIR/.github/MIGRATION-SCORECARD.md")
-if [ "$AFTER" -eq "$((BEFORE + 3))" ]; then
-  PASS=$((PASS+1)); echo "  ok   distinct session still appends"
-else
-  FAIL=$((FAIL+1)); echo "  FAIL distinct session still appends"
-fi
+R=$(new_repo)
+start '{"sessionId":"t-dedup","cwd":"'"$R"'","toolName":"skill","toolArgs":{"skill":"migration-core"}}'
+write_clean "$R/.github/workflows/migrated.yml"
+hook '{"session_id":"t-dedup","cwd":"'"$R"'","reason":"complete"}' "$SC_STOP" >/dev/null
+hook '{"session_id":"t-dedup","cwd":"'"$R"'","reason":"cancelled"}' "$SC_STOP" >/dev/null
+check "distinct reason appends" '[ "$(entries "$R")" -eq 2 ]'
+hook '{"session_id":"t-dedup","cwd":"'"$R"'","reason":"complete"}' "$SC_STOP" >/dev/null
+hook '{"sessionId":"t-dedup","cwd":"'"$R"'","reason":"complete"}' "$SC_CLI" >/dev/null
+check "duplicate completion events append once" '[ "$(entries "$R")" -eq 2 ]'
+hook '{"sessionId":"t-other","cwd":"'"$R"'","reason":"complete"}' "$SC_CLI" >/dev/null
+check "a session that did not migrate appends nothing" '[ "$(entries "$R")" -eq 2 ]'
+rm -rf "$R"
 
-rm -rf "$WORKDIR"
-rm -f /tmp/.migration-quality-gate-t-cli /tmp/.migration-quality-gate-t-vsc
-rm -f /tmp/.migration-quality-gate-g1
+rm -rf "$MIGRATION_GATE_STATE_DIR"
 
 echo
 echo "------------------------------------------------------------"
