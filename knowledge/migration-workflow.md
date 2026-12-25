@@ -100,6 +100,7 @@ credential values; report only names and references, not values.
 3. Include actual validation output, not placeholders
 4. **MOVE** original CI/CD files to `.github/ci-archive/` (DELETE from original locations)
 5. **VERIFY** no original CI/CD files remain in root directory or elsewhere
+   - **Azure DevOps exception — two-step switch-over:** leave the Azure DevOps YAML and templates in place, unchanged; the only active trigger is `workflow_dispatch`, with the original triggers translated as comments; the team archives the YAML in a later switch-over change, following the checklist in the report. See `knowledge/actions-mapping/azure-devops.md`.
 6. Complete all sections of the migration report template
 7. Document all secrets and variables that need to be configured
 8. Provide next steps for team adoption
@@ -132,7 +133,7 @@ A migration is **NOT COMPLETE** until:
 - Validation has been performed with real output
 - `.github/ci-archive/MIGRATION-README.md` has been created with the completed report
 - The migration report has been delivered via PR (created or updated) where possible
-- Original CI/CD files have been archived and removed from original locations
+- Original CI/CD files have been archived and removed from original locations (Azure DevOps: left in place for the two-step switch-over, with the switch-over checklist in the report)
 - All deliverables have been provided to the user
 
 ---

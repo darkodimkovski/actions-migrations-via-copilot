@@ -48,7 +48,7 @@ This project ships the same agents for two GitHub Copilot surfaces. Pick the one
 Both surfaces produce the same deliverables:
 
 1. **`.github/workflows/*.yml`** — production-ready, validated workflows
-2. **`.github/ci-archive/`** — original files and `MIGRATION-README.md` preserved for reference
+2. **`.github/ci-archive/`** — original files and `MIGRATION-README.md` preserved for reference. Azure DevOps is the exception: its YAML stays in place and the workflow runs manually only until a later switch-over change (see the switch-over checklist in the report)
 3. **Pull Request** — migration report in the PR body with validation results, required secrets, next steps, and knowledgebase references
 
 ---

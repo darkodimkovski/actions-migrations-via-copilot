@@ -54,8 +54,20 @@ We use Docker, Kubernetes, and AWS plugins.
 Check generated files:
 
 - **Workflows**: `.github/workflows/*.yml`
-- **Archive**: `.github/ci-archive/` (original files preserved)
+- **Archive**: `.github/ci-archive/` (original files preserved). Azure DevOps: the YAML stays in place and the workflow has only a manual trigger until switch-over
 - **Report**: Pull Request body and `.github/ci-archive/MIGRATION-README.md` (fallback if PR creation/update isn’t possible; includes validation, secrets, next steps)
+
+### Azure DevOps: switch-over and runner mapping
+
+Azure DevOps migrations ship in two steps. The migration PR adds a workflow whose only active trigger is `workflow_dispatch`, with the original triggers translated as comments, and leaves the Azure DevOps YAML unchanged so the live pipeline keeps working. Follow the switch-over checklist in the report: merge the migration PR (safe, since nothing triggers automatically and the Azure YAML is unchanged; GitHub only offers a manual run once the workflow is on the default branch), test in non-production with a manual run, update any required PR check, disable the Azure pipeline, then enable the triggers and archive the YAML in a small second change. For deployment pipelines, disable the Azure pipeline **before** enabling the GitHub triggers.
+
+Named pools, such as Managed DevOps Pools with VNet injection, are mapped only from your organization's private runner mapping. See `plugin/skills/azure-devops-migration/runner-mapping.example.yml` for the format. Supply it in one of these ways; the first one found is used:
+
+1. In the task prompt, as inline YAML or a path to the file (local CLI runs, or the cloud agent's task description).
+2. As `.github/runner-mapping.yml` in the repository being migrated.
+3. For the cloud agent, as `knowledge/patterns/azure-devops/runner-mapping.yml` in your internal `.github-private` repository.
+
+Keep the real mapping out of public repositories. Jobs on pools the mapping does not cover get `runs-on: runner-decision-required` and are listed in the report.
 
 ### 4. Configure Secrets
 

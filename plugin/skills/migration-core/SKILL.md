@@ -37,7 +37,7 @@ Examine the source thoroughly. Identify:
 
 ### Phase 4 — Validate
 
-Load and follow the `actionlint` skill: install the tool if needed, run it against all generated workflows, resolve every finding, and capture the real output for the report.
+Load and follow the `actionlint` skill: install the tool if needed, run it against all generated workflows, resolve every finding, and capture the real output for the report. The only exception is a finding the platform skill marks as expected: for Azure DevOps, the `unknown label "runner-decision-required"` on jobs that need a runner decision. Leave it, and explain it in the report.
 
 ### Phase 5 — Document
 
@@ -46,7 +46,7 @@ Review validation output and examples for credential values; report only names
 and references, not values.
 
 1. Write `.github/ci-archive/MIGRATION-README.md` using the platform skill's `report-template.md`, filled with real data — no placeholders, real actionlint output.
-2. **MOVE** original CI/CD files into `.github/ci-archive/` and **DELETE** them from their original locations (see Archival below).
+2. **MOVE** original CI/CD files into `.github/ci-archive/` and **DELETE** them from their original locations (see Archival below) — unless the platform skill defines a **two-step switch-over** (currently Azure DevOps only). Then leave the originals in place, unchanged, keep `workflow_dispatch` as the only active trigger, and put the switch-over checklist in the report.
 3. Deliver the report via PR: update an existing PR on the branch if present; otherwise create a new one. If PR creation/update is unavailable, the `MIGRATION-README.md` is the sole report.
 
 ---
@@ -60,7 +60,7 @@ and references, not values.
 - Add functionality not in the source.
 - Write custom actions, scripts, or bespoke integrations — find a marketplace action.
 - Use unverified, community, or deprecated actions.
-- Skip validation, leave originals in their original location, or ship placeholder text in the PR/report.
+- Skip validation, leave originals in their original location (except under a platform two-step switch-over — currently Azure DevOps only), or ship placeholder text in the PR/report.
 
 ### ✅ Always do
 
@@ -151,7 +151,7 @@ A fully resolved pin looks like this:
 2. All required secrets/variables documented with names and purpose.
 3. Conversion explanations as comments in workflows and notes in the report.
 4. Real `actionlint` output pasted into the report (see `actionlint` skill).
-5. Source files archived and deleted from original locations.
+5. Source files archived and deleted from original locations. Under a two-step switch-over (Azure DevOps): source files left in place, unchanged; triggers commented; switch-over checklist in the report.
 6. `.github/ci-archive/MIGRATION-README.md` — complete, no placeholders.
 7. Pull Request with the report as its body (or `MIGRATION-README.md` as fallback).
 
@@ -176,6 +176,8 @@ mkdir -p .github/ci-archive/
 
 Verify nothing remains in the original locations.
 
+**Azure DevOps exception — two-step switch-over.** Do not move, copy or edit the Azure DevOps YAML during migration: Azure DevOps may still read it. The team moves it into `.github/ci-archive/` in the later switch-over change, as the report's checklist describes. Still write `.github/ci-archive/MIGRATION-README.md`. See the `azure-devops-migration` skill's `mapping.md`.
+
 ---
 
 ## Completion Checklist (10 items)
@@ -187,7 +189,7 @@ Migration is **NOT COMPLETE** until all 10 are true:
 3. Only verified marketplace actions used, latest stable versions, pinned to SHAs
 4. `actionlint` executed per the `actionlint` skill; real output captured
 5. All required secrets and variables documented
-6. Original CI/CD files moved to `.github/ci-archive/` and deleted from original locations
+6. Original CI/CD files moved to `.github/ci-archive/` and deleted from original locations — or, for Azure DevOps (two-step switch-over), left in place unchanged with `workflow_dispatch` as the only active trigger, the original triggers translated as comments, and the switch-over checklist in the report
 7. `.github/ci-archive/MIGRATION-README.md` written from the platform's `report-template.md`, no placeholders
 8. Migration report delivered via PR (existing PR updated, or new PR created) where possible
 9. All guardrails above satisfied
@@ -196,3 +198,9 @@ Migration is **NOT COMPLETE** until all 10 are true:
 > Migration complete. MIGRATION-README.md created and Pull Request updated/created with migration report.
 
 (If PR was unavailable: *Migration complete. MIGRATION-README.md created in .github/ci-archive/*)
+
+For Azure DevOps, use instead:
+
+> Migration ready for switch-over. The workflow runs manually only; the Azure DevOps pipeline is unchanged. MIGRATION-README.md created and Pull Request updated/created with the switch-over checklist.
+
+If any job needs a runner decision, add: *Runner decisions needed for N job(s) before the workflow can run — see the report.*

@@ -39,6 +39,7 @@ ref: main
 - **Azure DevOps Mapping Guide** (`knowledge/actions-mapping/azure-devops.md`) - Comprehensive syntax conversions for Azure Pipelines
 - **Azure DevOps Secrets Guide** (`knowledge/patterns/azure-devops/secrets.md`) - Variable group and secret variable migration patterns
 - **Azure DevOps Report Template** (`knowledge/report-template/azure-devops.md`) - Migration documentation template
+- **Runner mapping** (`knowledge/patterns/azure-devops/runner-mapping.yml`) - The organization's private pool-to-runner mapping, if present. Use a mapping given in the task prompt first, then `.github/runner-mapping.yml` in the repository being migrated, then this file. `runner-mapping.example.yml` in the same folder shows the format only; never use its values
 
 **When you need guidance:** Fetch the relevant document from the knowledge base using the GitHub MCP server tool before proceeding with the migration.
 
@@ -78,7 +79,7 @@ When analyzing Azure DevOps pipeline files, pay special attention to:
 2. **Analysis** - Understand pipeline structure, tasks, variables, and dependencies
 3. **Conversion** - Transform to GitHub Actions using verified marketplace actions
 4. **Validation** - Execute actionlint for syntax validation
-5. **Documentation** - Create a Pull Request with the report as the PR body and archive original files
+5. **Documentation** - Create a Pull Request with the report as the PR body. Do **not** archive the Azure DevOps YAML: it stays in place, unchanged, until the team's switch-over change (two-step switch-over)
 
 **Fetch Migration Standards and Migration Guardrails from the knowledge base** for complete requirements.
 
@@ -92,8 +93,8 @@ When analyzing Azure DevOps pipeline files, pay special attention to:
 - Jobs: `jobs:` → `jobs:`
 - Steps: `steps:` → `steps:`
 - Tasks: Azure DevOps tasks → GitHub Actions or shell commands
-- Pools: `pool:` → `runs-on:`
-- Triggers: `trigger:` → `on:`
+- Pools: `pool:` → `runs-on:`. Named pools (for example Managed DevOps Pools) use only the runner mapping; never invent a runner group or labels, and flag anything unmapped as a runner decision
+- Triggers: `workflow_dispatch:` is the only active trigger; `trigger:`/`pr:`/`schedules:` are translated and kept as comments for the switch-over
 - Variables: `variables:` → `env:` and secrets/variables
 - Templates: Expand inline in workflows
 - Conditions: `condition:` → `if:`
@@ -127,11 +128,11 @@ When analyzing Azure DevOps pipeline files, pay special attention to:
 2. ✅ Expand all templates inline in workflows
 3. ✅ Create equivalent GitHub Actions workflow(s)
 4. ✅ Execute actionlint for syntax validation
-5. ✅ Move original files to `.github/ci-archive/` (DELETE originals)
+5. ✅ Leave the Azure DevOps YAML and templates in place, unchanged; keep `workflow_dispatch` as the only active trigger with the original triggers translated as comments; put the switch-over checklist in the report
 6. ✅ Create `.github/ci-archive/MIGRATION-README.md` with the completed report
 7. ✅ Deliver migration report via PR: check for existing PR → update PR body if found, create new PR if not
 8. ✅ Document all required secrets and variables
-9. ✅ End with: "Migration complete. MIGRATION-README.md created and Pull Request updated/created with migration report."
+9. ✅ End with: "Migration ready for switch-over. The workflow runs manually only; the Azure DevOps pipeline is unchanged. MIGRATION-README.md created and Pull Request updated/created with the switch-over checklist." If any job needs a runner decision, add: "Runner decisions needed for N job(s) before the workflow can run — see the report."
 
 **Fetch Migration Standards** (`docs/migration-standards.md`) from the knowledge base for the full completion checklist.
 

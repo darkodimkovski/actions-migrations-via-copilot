@@ -47,7 +47,7 @@ actionlint .github/workflows/ci.yml
 actionlint .github/workflows/*.yml 2>&1 | tee /tmp/actionlint-output.txt
 ```
 
-**Zero output = no errors.** Any output must be resolved.
+**Zero output = no errors.** Any output must be resolved, unless the platform skill marks that finding as expected (Azure DevOps: `unknown label "runner-decision-required"`). Report expected findings; never change a workflow just to silence them.
 
 ## Output format
 

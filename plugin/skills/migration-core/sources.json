@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "files": {
-    "knowledge/migration-workflow.md": "ac20049fb4c6ec3540b8bad0927e99b9148b148fada469a482271eafa278c9a6",
-    "knowledge/migration-standards.md": "fa28d864ee0bfcd9bb3659a1ad79d3a153adac25aba5a607be41fb0e6ab4c995",
-    "knowledge/migration-guardrails.md": "76f0607955cb592f3fac7c77192d54ee26491ade87ccde0f7a92bf3e8ad04957",
-    "plugin/skills/migration-core/SKILL.md": "83bd5c3156cb5e72ee60e5f1438b3fbcc918fb106b9a96969ab24abefe5d09a2"
+    "knowledge/migration-workflow.md": "d0092d26d34a9d1521ef5b625ae76d56fc203b2b0261f7f88ffb8f9f820f44e4",
+    "knowledge/migration-standards.md": "4ba03b092ee71911b1ffbd39fa70775761965c733af6fcc34690040dedc98e3f",
+    "knowledge/migration-guardrails.md": "3c7d332641303ebdb9599b1a59e5f2e92ea4ab5aaa2c3f032ea7b43a10fdce9b",
+    "plugin/skills/migration-core/SKILL.md": "9340ccad82a77de808fcbcc422d320d1d6a0e8b0384997b576bf0a3ac52f9c38"
   }
 }
