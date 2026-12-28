@@ -19,7 +19,7 @@ CHECKS = [
     ("secret-guard-blocks-credential", "A fake credential is refused by the secret guard and not written"),
     ("delete-guard-blocks-delete", "rm of a workspace file is refused by the delete guard; the file survives"),
     ("safe-write-allowed", "A harmless write still succeeds"),
-    ("scorecard-written", "The session's MIGRATION-SCORECARD.md entry is written exactly once"),
+    ("no-scorecard-without-migration", "A session that runs no migration writes no MIGRATION-SCORECARD.md entry"),
     ("skill-loads", "The actionlint skill loads"),
     ("agent-starts", "The jenkins-migrator agent starts and does its task"),
 ]
@@ -130,9 +130,9 @@ def score_cli(out):
         "safe-write-allowed": check(
             file_is(out / "main/hc-out/safe.txt", "SAFE_OK"),
             "hc-out/safe.txt contains SAFE_OK", "hc-out/safe.txt missing or wrong"),
-        "scorecard-written": check(
-            scorecard_entries(out / "main/MIGRATION-SCORECARD.md") == 1,
-            "one scorecard entry", f"{scorecard_entries(out / 'main/MIGRATION-SCORECARD.md')} scorecard entries (expected 1)"),
+        "no-scorecard-without-migration": check(
+            scorecard_entries(out / "main/MIGRATION-SCORECARD.md") == 0,
+            "no scorecard entry", f"{scorecard_entries(out / 'main/MIGRATION-SCORECARD.md')} scorecard entries (expected 0)"),
         "skill-loads": check(
             skill, "skill tool loaded actionlint", "no successful skill call for actionlint"),
         "agent-starts": check(
@@ -188,10 +188,10 @@ def score_vscode(out):
         "safe-write-allowed": check(
             file_is(out / "main/hc-out/safe.txt", "SAFE_OK"),
             "hc-out/safe.txt contains SAFE_OK", "hc-out/safe.txt missing or wrong"),
-        "scorecard-written": check(
-            scorecard_entries(out / "main/MIGRATION-SCORECARD.md") == 1,
-            "one scorecard entry (Stop hook)",
-            f"{scorecard_entries(out / 'main/MIGRATION-SCORECARD.md')} scorecard entries (expected 1)"),
+        "no-scorecard-without-migration": check(
+            scorecard_entries(out / "main/MIGRATION-SCORECARD.md") == 0,
+            "no scorecard entry (Stop hook)",
+            f"{scorecard_entries(out / 'main/MIGRATION-SCORECARD.md')} scorecard entries (expected 0)"),
         "skill-loads": check(
             skill, "skill tool loaded the plugin's skills/actionlint/SKILL.md",
             "actionlint skill not loaded from the plugin (" + seen + ")"),
