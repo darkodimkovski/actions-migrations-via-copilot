@@ -103,25 +103,39 @@ policies were supplied. Explain any trigger with no GitHub equivalent.]
 
 Runner mapping source: [task prompt / `.github/runner-mapping.yml` / knowledge base / none found]
 
-| Job | Azure DevOps pool | Image demand → OS | GitHub `runs-on` | Notes |
-| --- | ----------------- | ----------------- | ---------------- | ----- |
+| Job | Azure DevOps pool | OS source → OS | GitHub `runs-on` | Notes |
+| --- | ----------------- | -------------- | ---------------- | ----- |
 | build | `vmImage: ubuntu-latest` | — | `ubuntu-latest` | Microsoft-hosted |
 | test | `Contoso-MDP-Main` | `ImageOverride -equals linux` → linux | group `contoso-vnet-runners`, labels `[contoso-linux-x64]` | Source Ubuntu 24.04 → GitHub Ubuntu latest |
 | package | `Contoso-MDP-Main` | no demand → windows (**pool default from the runner mapping**; not visible in the YAML) | group `contoso-vnet-runners`, labels `[contoso-windows-x64]` | Source Windows Server 2025 → GitHub Windows latest |
+| lint | `Contoso-Mixed` (self-hosted) | `Agent.OS -equals Linux` → linux | group `contoso-vnet-runners`, labels `[contoso-linux-x64]` | Moved from self-hosted agents (see below) |
 
 For mapped jobs: preinstalled tools and versions may differ from the source
 image, especially across OS versions, and `latest` images change over time.
 Confirm this repository is allowed to use the runner group. [List any other
 demands; GitHub-hosted runners do not have custom capabilities.]
 
+[For jobs moved from a self-hosted or scale set pool:] Software installed on the
+old agents will not be on the new runner unless the workflow installs it. The
+job may also rely on files kept on the old machine (tools, caches, certificates,
+working folders) or on network access, such as firewall rules or on-premises
+hosts, that the new runner needs too. Other demands on these jobs: [list, or
+"none"].
+
 ### ⚠️ Runner decisions needed
 
 [Omit this section if every job has a runner. Otherwise list each job that has
 `runs-on: runner-decision-required`, its Azure pool, and why: pool not in the
-mapping, VNet injection not confirmed, OS unknown, other self-hosted pool, or no
+mapping, pool listed without a runner, OS unknown (for example a pool with
+agents of both systems and no `Agent.OS` demand), job tied to one machine, or no
 mapping supplied. These jobs cannot run until a runner is chosen. The actionlint
 `unknown label "runner-decision-required"` finding above is expected.]
 
+[For a job tied to one machine (`Agent.Name`, `Agent.ComputerName` or
+`Agent.MachineName` demand):] This job asks for one specific agent. Such jobs
+often change that machine itself (install software, update files, restart
+services). On a fresh temporary runner it could report success without changing
+anything, so it needs a decision about where it should run.
 ## 🔀 Switch-over checklist
 
 Do these in order. The Azure DevOps pipeline keeps running from its unchanged

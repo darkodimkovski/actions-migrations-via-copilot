@@ -500,45 +500,62 @@ change an environment (for example `AzureWebApp@1`, `Kubernetes@1`, or
 
 ## Pool/Agent to Runner Mapping
 
-Resolve the pool for **each job**: a job's `pool:` overrides its stage's, which
-overrides the pipeline's. Templates can set or pass pools too. Then apply the
-first rule that matches:
+Resolve the pool and demands for **each job**: a job's `pool:` overrides its
+stage's, which overrides the pipeline's. Templates can set or pass pools too.
+Then apply the first rule that matches:
 
-1. **Microsoft-hosted** (`vmImage:`, with or without `name: Azure Pipelines`):
+1. **`pool: server`** (agentless job): no runner. Convert its tasks as their own
+   rows describe (for example `ManualValidation@0` → environment approval).
+2. **Microsoft-hosted** (`vmImage:`, with or without `name: Azure Pipelines`):
    use the `vmImage` table below.
-2. **No pool anywhere**: Azure uses Microsoft-hosted `ubuntu-latest`, so use
+3. **No pool anywhere**: Azure uses Microsoft-hosted `ubuntu-latest`, so use
    `runs-on: ubuntu-latest`. Pipeline settings can change the default pool, so
    list the job under runner notes as *not confirmed*.
-3. **A pool in the runner mapping** with `vnet_injection: true`, whose job OS is
-   known and has a `runs_on` entry: use that entry (see below).
-4. **Anything else is a runner decision.** That includes a pool not in the
-   mapping, `vnet_injection` that is `false` or `unknown`, an unknown OS, any
-   other self-hosted pool, a pool name from a variable or parameter that
-   cannot be resolved from the source, and no runner mapping at all.
+4. **The job asks for one machine**: a demand on `Agent.Name`,
+   `Agent.ComputerName` or `Agent.MachineName` (any letter case, any operator).
+   Always a runner decision, even if the pool is mapped: such jobs often change
+   that machine itself, and on a fresh temporary runner they could succeed
+   without doing so.
+5. **A pool listed in the runner mapping with a `runner:`**, whose job OS is
+   known and that runner has an entry for it: use that entry (see below). This
+   covers Managed DevOps Pools, self-hosted pools and scale set pools alike.
+6. **Anything else is a runner decision.** That includes a pool not in the
+   mapping, a pool listed without `runner:`, an unknown OS, a pool name from a
+   variable or parameter that cannot be resolved from the source, retired
+   Microsoft-hosted pool names such as `Hosted Ubuntu 1604` or `Hosted VS2017`,
+   and no runner mapping at all. There is no catch-all rule for unlisted pools.
 
 Never invent a runner group or label, reuse the Azure pool name as a runner
 group, add `self-hosted`, `linux` or `x64`, or fall back to a standard
 GitHub-hosted runner for a pool that is not Microsoft-hosted.
 
-| Azure DevOps Pool           | GitHub Actions Runner     |
-| --------------------------- | ------------------------- |
-| `vmImage: 'ubuntu-latest'`  | `runs-on: ubuntu-latest`  |
-| `vmImage: 'ubuntu-22.04'`   | `runs-on: ubuntu-22.04`   |
-| `vmImage: 'ubuntu-20.04'`   | `runs-on: ubuntu-20.04`   |
-| `vmImage: 'windows-latest'` | `runs-on: windows-latest` |
-| `vmImage: 'windows-2022'`   | `runs-on: windows-2022`   |
-| `vmImage: 'windows-2019'`   | `runs-on: windows-2019`   |
-| `vmImage: 'macOS-latest'`   | `runs-on: macos-latest`   |
-| `vmImage: 'macOS-13'`       | `runs-on: macos-13`       |
-| `vmImage: 'macOS-12'`       | `runs-on: macos-12`       |
+### Runner mapping (Managed DevOps Pools, self-hosted and scale set pools)
 
-### Runner mapping (Managed DevOps Pools and other named pools)
+The YAML alone cannot show what a named pool is or which GitHub runner should
+replace it. That comes from a private **runner mapping** file supplied by the
+organization. Listing a pool with a `runner:` is the organization's decision to
+move its jobs to that runner. The plugin ships only an example with invented
+names: `runner-mapping.example.yml` in this skill (knowledge base:
+`knowledge/patterns/azure-devops/runner-mapping.example.yml`).
 
-The YAML alone cannot show whether a named pool is a Managed DevOps Pool, whether
-it uses VNet injection, or which GitHub runner should replace it. That comes from
-a private **runner mapping** file supplied by the organization. The plugin ships
-only an example with invented names: `runner-mapping.example.yml` in this skill
-(knowledge base: `knowledge/patterns/azure-devops/runner-mapping.example.yml`).
+**Format.** `runners:` defines each target runner once, per operating system.
+Each `pools:` entry names an Azure DevOps pool and refers to a runner by key:
+
+```yaml
+version: 1
+runners:
+  vnet:
+    linux:   { group: contoso-vnet-runners, labels: [contoso-linux-x64],   description: Ubuntu latest, VNet-connected }
+    windows: { group: contoso-vnet-runners, labels: [contoso-windows-x64], description: Windows latest, VNet-connected }
+pools:
+  - name: Contoso-Build        # required; matched ignoring case
+    type: self-hosted          # optional, for the report: managed-devops-pool, self-hosted or scale-set
+    runner: vnet               # optional; without it the pool is listed but not mapped
+    default_os: windows        # optional: linux or windows
+    images: { linux: linux }   # optional, Managed DevOps Pools: ImageOverride value -> OS
+    source_os: { windows: Windows Server 2022 }  # optional, for the report
+    note: text                 # optional, for the report
+```
 
 **Where the migrator looks**, in this order. Use the first one found; do not merge
 sources:
@@ -551,25 +568,28 @@ sources:
 
 If none is found, or the file is not valid YAML with `version: 1`, treat it as
 no mapping: every pool that is not Microsoft-hosted becomes a runner decision.
-The report says which source was used.
+A `runner:` key missing from `runners:` makes that pool a runner decision. The
+report says which source was used.
 
-**Finding the job's operating system.** Use only the job's `ImageOverride` demand
-(under `pool: demands:`, as a string or list item) in the form
-`ImageOverride -equals <value>`:
+**Finding the job's operating system.** Read the job's `pool: demands:` (a
+string or a list). Use the first of these that applies, ignoring letter case:
 
-- Match `<value>` against the pool's `images` keys, **ignoring case**
-  (`Windows` and `windows` are the same).
-- No `ImageOverride` demand: use the pool's `default_os` if it is `linux` or
-  `windows`, and say in the report that the pool default was used, because
-  the YAML does not show it. If `default_os` is missing or `unknown`, the OS
-  is unknown; the pool's default image is not visible in Azure DevOps.
-- A value not listed under `images`, or one built from a variable, parameter or
-  expression the source does not resolve: unknown.
-- Never infer the OS from the steps, script type, job name or agent records.
-  Azure DevOps job records can report the wrong OS for Managed DevOps Pool jobs.
+1. `ImageOverride -equals <value>`: look `<value>` up in the pool's `images`.
+   A value not listed there, or a pool without `images`, makes the OS unknown.
+2. `Agent.OS -equals <value>`: `Linux` → linux, `Windows_NT` → windows.
+   Any other value (for example `Darwin`) has no mapped runner: unknown.
+3. The pool's `default_os`. Say in the report that the pool default was used,
+   because the YAML does not show it.
 
-**Writing the mapped runner.** Copy `group` and `labels` from the pool's
-`runs_on.<os>` entry exactly:
+If both demands are present and disagree, or a value comes from a variable,
+parameter or expression the source does not resolve, the OS is unknown. If no
+step applies, the OS is unknown: pools with agents of both systems, or with no
+agents, have no `default_os` and need the job to state its system. Never infer
+the OS from the steps, script type, job name or agent records; Azure DevOps job
+records can report the wrong OS for Managed DevOps Pool jobs.
+
+**Writing the mapped runner.** Copy `group` and `labels` from
+`runners.<runner>.<os>` exactly:
 
 ```yaml
 jobs:
@@ -592,12 +612,13 @@ self-hosted-runner:
 ```
 
 **Writing a runner decision.** Convert the rest of the job fully, and use a
-label that no runner has, so the job cannot run anywhere unintended:
+label that no runner has, so the job cannot run anywhere unintended. The comment
+gives the reason:
 
 ```yaml
 jobs:
   deploy:
-    # Runner decision required: Azure pool "Contoso-Build" is not in the runner
+    # Runner decision required: Azure pool "Contoso-Legacy" is not in the runner
     # mapping. See "Runner decisions needed" in the migration report.
     runs-on: runner-decision-required
 ```
@@ -607,16 +628,23 @@ actionlint `unknown label` finding for it is expected; paste it in the report
 and do not change the label to make actionlint pass. The migration quality gate
 ignores this one finding.
 
-**Report notes for mapped jobs.** List the source image (`source_images`) next to
-the GitHub runner (`description`). Say that preinstalled tools and versions may
-differ, especially across OS versions, and that `latest` images change over
-time. Remind the team to confirm the repository may use the runner group; groups
-can exclude some repositories, such as public ones. List any other demands
-(custom capabilities); GitHub-hosted runners do not have them.
+**Report notes for mapped jobs.**
+
+- List the source OS or image (`source_os`) next to the GitHub runner
+  (`description`). Preinstalled tools and versions may differ, especially across
+  OS versions, and `latest` images change over time.
+- For jobs moved from a **self-hosted or scale set pool**: software installed on
+  the old agents will not be on the new runner unless the workflow installs it.
+  The job may also rely on files kept on the old machine (tools, caches,
+  certificates, working folders) or on network access, such as firewall rules
+  or on-premises hosts, that the new runner needs too.
+- List every other demand (custom capabilities); GitHub-hosted runners do not
+  have them.
+- Remind the team to confirm the repository may use the runner group; groups
+  can exclude some repositories, such as public ones.
 
 Pool names match the mapping's `name` ignoring case, whether the source uses
 `pool: Name` or `pool: { name: Name }`.
-
 ## Condition/Expression Mapping
 
 | Azure DevOps Condition                                                    | GitHub Actions Equivalent                |

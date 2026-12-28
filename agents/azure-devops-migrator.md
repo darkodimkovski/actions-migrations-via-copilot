@@ -93,7 +93,7 @@ When analyzing Azure DevOps pipeline files, pay special attention to:
 - Jobs: `jobs:` → `jobs:`
 - Steps: `steps:` → `steps:`
 - Tasks: Azure DevOps tasks → GitHub Actions or shell commands
-- Pools: `pool:` → `runs-on:`. Named pools (for example Managed DevOps Pools) use only the runner mapping; never invent a runner group or labels, and flag anything unmapped as a runner decision
+- Pools: `pool:` → `runs-on:`. Named pools (Managed DevOps Pools, self-hosted and scale set pools) use only the runner mapping; never invent a runner group or labels, and flag as a runner decision anything unmapped, any job whose OS is unknown, and any job that demands one agent (`Agent.Name`, `Agent.ComputerName`, `Agent.MachineName`)
 - Triggers: `workflow_dispatch:` is the only active trigger; `trigger:`/`pr:`/`schedules:` are translated and kept as comments for the switch-over
 - Variables: `variables:` → `env:` and secrets/variables
 - Templates: Expand inline in workflows
