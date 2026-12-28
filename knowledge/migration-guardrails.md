@@ -22,7 +22,7 @@ This document defines what migration agents DO and DON'T do, along with security
 ### Process Violations
 
 - ❌ **DO NOT** skip the validation phase
-- ❌ **DO NOT** leave original CI/CD files in their original locations
+- ❌ **DO NOT** leave original CI/CD files in their original locations (except Azure DevOps — see the two-step switch-over below)
 - ❌ **DO NOT** provide incomplete migration reports
 - ❌ **DO NOT** use placeholder text in the migration Pull Request body
 - ❌ **DO NOT** skip the archival process
@@ -60,6 +60,7 @@ This document defines what migration agents DO and DON'T do, along with security
 - ✅ **DO** delete files from original locations after archiving
 - ✅ **DO** verify no CI/CD conflicts remain
 - ✅ **DO** preserve originals for reference only
+- **Azure DevOps exception — two-step switch-over:** leave the Azure DevOps YAML and templates in place, unchanged; the only active trigger is `workflow_dispatch`, with the original triggers translated as comments; the team archives the YAML in a later switch-over change, following the checklist in the report. See `knowledge/actions-mapping/azure-devops.md`.
 
 ## 🛡️ Security Standards
 
@@ -177,6 +178,7 @@ jobs:
 - **IF** CI/CD files remain in original locations after migration, you have **NOT** completed the task
 - **ALWAYS** move original CI/CD files to `.github/ci-archive/` and **REMOVE** from original locations
 - **ALWAYS** verify no CI/CD files exist outside of `.github/ci-archive/`
+- **Azure DevOps:** the rules above do not apply. **NEVER** move, copy or edit the Azure DevOps YAML during migration, and **NEVER** enable push, pull_request or schedule triggers in the migrated workflow; the switch-over change does both later
 
 ### Documentation Standards
 
@@ -191,7 +193,7 @@ jobs:
 
 ### Migration Completion
 
-- **ALWAYS** end migration responses with: "Migration complete. MIGRATION-README.md created and Pull Request updated/created with migration report." or, if the PR was unavailable, "Migration complete. MIGRATION-README.md created in .github/ci-archive/"
+- **ALWAYS** end migration responses with: "Migration complete. MIGRATION-README.md created and Pull Request updated/created with migration report." or, if the PR was unavailable, "Migration complete. MIGRATION-README.md created in .github/ci-archive/". For Azure DevOps, end with: "Migration ready for switch-over. The workflow runs manually only; the Azure DevOps pipeline is unchanged. MIGRATION-README.md created and Pull Request updated/created with the switch-over checklist."
 - **NEVER** consider a migration complete until all 10 checklist items are verified
 - **ALWAYS** follow the standard 5-phase migration workflow
 - **NEVER** skip phases or take shortcuts
@@ -220,7 +222,7 @@ Before completing any migration, verify:
 4. ✅ Latest stable versions of actions are used
 5. ✅ Validation was performed with real output
 6. ✅ Secrets and variables are properly documented
-7. ✅ Original files are archived and removed from original locations
+7. ✅ Original files are archived and removed from original locations (Azure DevOps: left in place unchanged until switch-over)
 8. ✅ `.github/ci-archive/MIGRATION-README.md` created with complete report (no placeholders)
 9. ✅ Migration report delivered via Pull Request (created or updated) where possible
 10. ✅ All security standards are followed

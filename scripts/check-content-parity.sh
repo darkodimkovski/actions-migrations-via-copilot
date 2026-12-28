@@ -76,6 +76,7 @@ done
 
 check_pair "knowledge/patterns/jenkins/pipeline.md" "plugin/skills/jenkins-migration/pipeline.md"
 check_pair "knowledge/patterns/jenkins/groovy.md"   "plugin/skills/jenkins-migration/groovy.md"
+check_pair "knowledge/patterns/azure-devops/runner-mapping.example.yml" "plugin/skills/azure-devops-migration/runner-mapping.example.yml"
 
 echo
 echo "==> Stray markdown fence wrappers"
